@@ -1,4 +1,4 @@
-use std::{array, fmt, io::Read, iter::Sum, ops::Range, time::Duration};
+use std::{array, fmt, io::Read, iter::{FusedIterator, Sum}, ops::Range, time::Duration};
 use num_derive::FromPrimitive;
 use nalgebra::Vector2;
 use std::time::Instant;
@@ -226,6 +226,75 @@ pub enum DirectionName {
     SW = 7
 }
 
+impl DirectionName {
+    pub fn as_str(&self) -> &str {
+        match self {
+            W => "W",
+            E => "E",
+            N => "N",
+            S => "S",
+            NW => "NW",
+            NE => "NE",
+            SE => "SE",
+            SW => "SW",
+        }
+    }
+}
+
+impl std::fmt::Display for DirectionName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+impl TryFrom<DirectionName> for CardinalDirectionName {
+    type Error = ();
+
+    fn try_from(value: DirectionName) -> Result<Self, Self::Error> {
+        match value {
+            W => Ok(CardinalDirectionName::W),
+            E => Ok(CardinalDirectionName::E),
+            N => Ok(CardinalDirectionName::N),
+            S => Ok(CardinalDirectionName::S),
+            _ => Err(()),
+        }
+    }
+}
+
+impl TryFrom<(i64, i64)> for DirectionName {
+    type Error = ();
+
+    fn try_from(value: (i64, i64)) -> Result<Self, Self::Error> {
+        match value {
+            (0, -1) => Ok(W),
+            (0, 1) => Ok(E),
+            (-1, 0) => Ok(N),
+            (1, 0) => Ok(S),
+            (-1, -1) => Ok(NW),
+            (-1, 1) => Ok(NE),
+            (1, 1) => Ok(SE),
+            (1, -1) => Ok(SW),
+            _ => Err(()),
+        }
+    }
+}
+
+impl TryFrom<[i64; 2]> for DirectionName {
+    type Error = ();
+
+    fn try_from(value: [i64; 2]) -> Result<Self, Self::Error> {
+        Self::try_from((value[0], value[1]))
+    }
+}
+
+impl TryFrom<VectorType> for DirectionName {
+    type Error = ();
+
+    fn try_from(value: VectorType) -> Result<Self, Self::Error> {
+        Self::try_from((value.x, value.y))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy, FromPrimitive, Hash)]
 pub enum CardinalDirectionName {
     W = DirectionName::W as isize,
@@ -259,6 +328,430 @@ fn check_directions() {
     for d in DIRECTIONS8 {
         let dir = next_pos(pos, d);
         assert_eq!(index2d!(GRID, dir), d);
+    }
+}
+
+const fn direction_bit(direction: DirectionName) -> u8 {
+    1 << (direction as u8)
+}
+
+/// A compact set of the eight directions.
+///
+/// Iteration follows enum order (`W, E, N, S, NW, NE, SE, SW`), not clockwise order.
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
+pub struct DirectionSet {
+    bitset: u8,
+}
+
+impl DirectionSet {
+    pub const EMPTY: Self = Self { bitset: 0 };
+    pub const ALL: Self = Self { bitset: u8::MAX };
+    pub const CARDINALS: Self = Self {
+        bitset: direction_bit(W) | direction_bit(E) | direction_bit(N) | direction_bit(S),
+    };
+    pub const DIAGONALS: Self = Self {
+        bitset: direction_bit(NW) | direction_bit(NE) | direction_bit(SE) | direction_bit(SW),
+    };
+
+    pub const fn new() -> Self {
+        Self::EMPTY
+    }
+
+    /// Convenience constructor; directions can also be collected into a set.
+    pub fn new_from(directions: impl IntoIterator<Item = DirectionName>) -> Self {
+        directions.into_iter().collect()
+    }
+
+    pub const fn cardinals_from(direction: DirectionName) -> Self {
+        let mut set = Self::EMPTY;
+        match direction {
+            W | E | N | S => {set.insert(direction);},
+            NW => {
+                set.insert(N);
+                set.insert(W);
+            },
+            NE => {
+                set.insert(N);
+                set.insert(E);
+            }
+            SE => {
+                set.insert(S);
+                set.insert(E);
+            },
+            SW => {
+                set.insert(S);
+                set.insert(W);
+            },
+        }
+        set
+    }
+
+    pub const fn len(&self) -> usize {
+        self.bitset.count_ones() as usize
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.bitset == 0
+    }
+
+    pub const fn clear(&mut self) {
+        self.bitset = 0;
+    }
+
+    /// Inserts a direction, returning whether it was newly added.
+    pub const fn insert(&mut self, direction: DirectionName) -> bool {
+        let was_present = self.contains(direction);
+        self.bitset |= direction_bit(direction);
+        !was_present
+    }
+
+    /// Compatibility alias for insertion, without a return value.
+    pub const fn add(&mut self, direction: DirectionName) {
+        self.insert(direction);
+    }
+
+    /// Removes a direction, returning whether it was present.
+    pub const fn remove(&mut self, direction: DirectionName) -> bool {
+        let was_present = self.contains(direction);
+        self.bitset &= !direction_bit(direction);
+        was_present
+    }
+
+    pub const fn contains(&self, direction: DirectionName) -> bool {
+        (self.bitset & direction_bit(direction)) != 0
+    }
+
+    pub const fn is_subset(&self, other: &Self) -> bool {
+        (self.bitset & !other.bitset) == 0
+    }
+
+    pub const fn is_superset(&self, other: &Self) -> bool {
+        other.is_subset(self)
+    }
+
+    pub const fn is_disjoint(&self, other: &Self) -> bool {
+        (self.bitset & other.bitset) == 0
+    }
+
+    pub const fn union(&self, other: &Self) -> Self {
+        Self { bitset: self.bitset | other.bitset }
+    }
+
+    pub const fn intersection(&self, other: &Self) -> Self {
+        Self { bitset: self.bitset & other.bitset }
+    }
+    
+    pub const fn difference(&self, other: &Self) -> Self {
+        Self { bitset: self.bitset & !other.bitset }
+    }
+
+    pub const fn symmetric_difference(&self, other: &Self) -> Self {
+        Self { bitset: self.bitset ^ other.bitset }
+    }
+
+    /// Returns an independent iterator over a copy of this set.
+    pub const fn iter(&self) -> DirectionSetIterator {
+        DirectionSetIterator(*self)
+    }
+}
+
+impl From<DirectionName> for DirectionSet {
+    fn from(direction: DirectionName) -> Self {
+        Self { bitset: direction_bit(direction) }
+    }
+}
+
+impl FromIterator<DirectionName> for DirectionSet {
+    fn from_iter<I: IntoIterator<Item = DirectionName>>(directions: I) -> Self {
+        let mut set = Self::new();
+        set.extend(directions);
+        set
+    }
+}
+
+impl Extend<DirectionName> for DirectionSet {
+    fn extend<I: IntoIterator<Item = DirectionName>>(&mut self, directions: I) {
+        for direction in directions {
+            self.insert(direction);
+        }
+    }
+}
+
+impl<'a> FromIterator<&'a DirectionName> for DirectionSet {
+    fn from_iter<I: IntoIterator<Item = &'a DirectionName>>(directions: I) -> Self {
+        directions.into_iter().copied().collect()
+    }
+}
+
+impl<'a> Extend<&'a DirectionName> for DirectionSet {
+    fn extend<I: IntoIterator<Item = &'a DirectionName>>(&mut self, directions: I) {
+        self.extend(directions.into_iter().copied());
+    }
+}
+
+impl std::ops::BitAnd for DirectionSet {
+    type Output = Self;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        self.intersection(&rhs)
+    }
+}
+
+impl std::ops::BitOr for DirectionSet {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        self.union(&rhs)
+    }
+}
+
+impl std::ops::BitXor for DirectionSet {
+    type Output = Self;
+
+    fn bitxor(self, rhs: Self) -> Self::Output {
+        self.symmetric_difference(&rhs)
+    }
+}
+
+impl std::ops::Sub for DirectionSet {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        self.difference(&rhs)
+    }
+}
+
+impl std::ops::Not for DirectionSet {
+    type Output = Self;
+
+    fn not(self) -> Self::Output {
+        // All eight bits represent valid directions, so no mask is needed.
+        Self { bitset: !self.bitset }
+    }
+}
+
+impl std::ops::BitAndAssign for DirectionSet {
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.bitset &= rhs.bitset;
+    }
+}
+
+impl std::ops::BitOrAssign for DirectionSet {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.bitset |= rhs.bitset;
+    }
+}
+
+impl std::ops::BitXorAssign for DirectionSet {
+    fn bitxor_assign(&mut self, rhs: Self) {
+        self.bitset ^= rhs.bitset;
+    }
+}
+
+impl std::ops::SubAssign for DirectionSet {
+    fn sub_assign(&mut self, rhs: Self) {
+        self.bitset &= !rhs.bitset;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DirectionSetIterator (DirectionSet);
+
+impl Iterator for DirectionSetIterator {
+    type Item = DirectionName;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.0.is_empty() {
+            return None;
+        }
+
+        let direction = DIRECTIONS8[self.0.bitset.trailing_zeros() as usize];
+        self.0.bitset &= self.0.bitset - 1;
+        Some(direction)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.0.len();
+        (len, Some(len))
+    }
+}
+
+impl DoubleEndedIterator for DirectionSetIterator {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.0.is_empty() {
+            return None;
+        }
+
+        let index = (u8::BITS - 1 - self.0.bitset.leading_zeros()) as usize;
+        let direction = DIRECTIONS8[index];
+        self.0.remove(direction);
+        Some(direction)
+    }
+}
+
+impl ExactSizeIterator for DirectionSetIterator {}
+impl FusedIterator for DirectionSetIterator {}
+
+impl IntoIterator for DirectionSet {
+    type Item = DirectionName;
+    type IntoIter = DirectionSetIterator;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl IntoIterator for &DirectionSet {
+    type Item = DirectionName;
+    type IntoIter = DirectionSetIterator;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+#[cfg(test)]
+mod direction_set_tests {
+    use super::*;
+
+    #[test]
+    fn constants_and_collection_traits() {
+        for (index, direction) in DIRECTIONS8.into_iter().enumerate() {
+            assert_eq!(direction as usize, index);
+            assert_eq!(direction_bit(direction), 1 << index);
+        }
+
+        assert_eq!(DirectionSet::default(), DirectionSet::EMPTY);
+        assert_eq!(DirectionSet::new(), DirectionSet::EMPTY);
+        assert_eq!(DIRECTIONS8.into_iter().collect::<DirectionSet>(), DirectionSet::ALL);
+        assert_eq!(DIRECTIONS4.iter().collect::<DirectionSet>(), DirectionSet::CARDINALS);
+        assert_eq!(!DirectionSet::CARDINALS, DirectionSet::DIAGONALS);
+        assert_eq!(DirectionSet::CARDINALS | DirectionSet::DIAGONALS, DirectionSet::ALL);
+        assert!(DirectionSet::CARDINALS.is_disjoint(&DirectionSet::DIAGONALS));
+        assert_eq!(DirectionSet::new_from([N, N, E]).len(), 2);
+
+        let mut set = DirectionSet::from(N);
+        set.extend([E, E]);
+        set.extend([S, S].iter());
+        set.add(W);
+        assert_eq!(set, DirectionSet::CARDINALS);
+        set.clear();
+        assert_eq!(set, DirectionSet::EMPTY);
+    }
+
+    #[test]
+    fn exhaustive_membership_and_mutation() {
+        for bits in 0..=u8::MAX {
+            let set = DirectionSet { bitset: bits };
+            assert_eq!(set.len(), bits.count_ones() as usize);
+            assert_eq!(set.is_empty(), bits == 0);
+
+            for direction in DIRECTIONS8 {
+                let present = bits & direction_bit(direction) != 0;
+                assert_eq!(set.contains(direction), present);
+
+                let mut inserted = set;
+                assert_eq!(inserted.insert(direction), !present);
+                assert!(inserted.contains(direction));
+                assert!(!inserted.insert(direction));
+                assert_eq!(inserted.len(), set.len() + usize::from(!present));
+
+                let mut removed = set;
+                assert_eq!(removed.remove(direction), present);
+                assert!(!removed.contains(direction));
+                assert!(!removed.remove(direction));
+                assert_eq!(removed.len(), set.len() - usize::from(present));
+            }
+
+            let mut cleared = set;
+            cleared.clear();
+            assert!(cleared.is_empty());
+        }
+    }
+
+    #[test]
+    fn exhaustive_iteration() {
+        for bits in 0..=u8::MAX {
+            let set = DirectionSet { bitset: bits };
+            let expected: Vec<_> = DIRECTIONS8.into_iter()
+                .filter(|&direction| set.contains(direction))
+                .collect();
+            assert_eq!(set.into_iter().collect::<Vec<_>>(), expected);
+            assert_eq!((&set).into_iter().collect::<Vec<_>>(), expected);
+            assert_eq!(set.iter().rev().collect::<Vec<_>>(), expected.iter().rev().copied().collect::<Vec<_>>());
+            assert_eq!(set.iter().collect::<DirectionSet>(), set);
+
+            // Alternate ends to check that front/back never yield the same bit twice.
+            let mut iter = set.iter();
+            let mut remaining = expected.as_slice();
+            let mut take_front = true;
+            while !remaining.is_empty() {
+                assert_eq!(iter.len(), remaining.len());
+                assert_eq!(iter.size_hint(), (remaining.len(), Some(remaining.len())));
+                assert_eq!(iter.clone().collect::<Vec<_>>(), remaining);
+                if take_front {
+                    assert_eq!(iter.next(), Some(remaining[0]));
+                    remaining = &remaining[1..];
+                } else {
+                    assert_eq!(iter.next_back(), remaining.last().copied());
+                    remaining = &remaining[..remaining.len() - 1];
+                }
+                take_front = !take_front;
+            }
+            assert_eq!(iter.len(), 0);
+            assert_eq!(iter.size_hint(), (0, Some(0)));
+            assert_eq!(iter.next(), None);
+            assert_eq!(iter.next_back(), None);
+            assert_eq!(iter.next(), None);
+        }
+    }
+
+    #[test]
+    fn exhaustive_set_algebra() {
+        for left_bits in 0..=u8::MAX {
+            let left = DirectionSet { bitset: left_bits };
+            assert_eq!((!left).bitset, !left_bits);
+            assert_eq!(left | !left, DirectionSet::ALL);
+            assert_eq!(left & !left, DirectionSet::EMPTY);
+
+            for right_bits in 0..=u8::MAX {
+                let right = DirectionSet { bitset: right_bits };
+                let union = left.union(&right);
+                let intersection = left.intersection(&right);
+                let difference = left.difference(&right);
+                let symmetric_difference = left.symmetric_difference(&right);
+
+                for direction in DIRECTIONS8 {
+                    let a = left.contains(direction);
+                    let b = right.contains(direction);
+                    assert_eq!(union.contains(direction), a || b);
+                    assert_eq!(intersection.contains(direction), a && b);
+                    assert_eq!(difference.contains(direction), a && !b);
+                    assert_eq!(symmetric_difference.contains(direction), a != b);
+                }
+
+                assert_eq!(left.is_subset(&right), DIRECTIONS8.into_iter().all(|d| !left.contains(d) || right.contains(d)));
+                assert_eq!(left.is_superset(&right), right.is_subset(&left));
+                assert_eq!(left.is_disjoint(&right), intersection.is_empty());
+                assert_eq!(left | right, union);
+                assert_eq!(left & right, intersection);
+                assert_eq!(left - right, difference);
+                assert_eq!(left ^ right, symmetric_difference);
+
+                let mut assigned = left;
+                assigned |= right;
+                assert_eq!(assigned, union);
+                assigned = left;
+                assigned &= right;
+                assert_eq!(assigned, intersection);
+                assigned = left;
+                assigned -= right;
+                assert_eq!(assigned, difference);
+                assigned = left;
+                assigned ^= right;
+                assert_eq!(assigned, symmetric_difference);
+            }
+        }
     }
 }
 
