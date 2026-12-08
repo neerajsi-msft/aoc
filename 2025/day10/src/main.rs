@@ -268,43 +268,15 @@ fn part2(machines: &[Machine], debug: bool) -> u32 {
             println!("Matrix:\n{}", matrix);
         }
 
-        let mut all_pivoted = true;
-        let mut reduced_rows = 0;
+        let reduction = gaussian_elimination::gauss_jordan(&mut matrix, ncols);
+        assert!(reduction.inconsistent_rhs_columns.is_empty(), "Inconsistent machine");
+        let all_pivoted = reduction.pivot_columns.len() == ncols;
+
+        // The remaining search expects pivot rows aligned with variable IDs.
+        // Keep this puzzle-specific padding outside the shared elimination code.
         for c in 0..ncols {
-            // find a row with a 1 in this column
-            let cur_rows = matrix.nrows();
-            let pivot_row = (reduced_rows..cur_rows).find(|&r| matrix[(r, c)] != Rational32::ZERO);
-            if let Some(pivot_row) = pivot_row {
-                // swap to top
-                if pivot_row != c {
-                    matrix.swap_rows(pivot_row, c);
-                }
-
-                if matrix[(c, c)] != Rational32::ONE {
-                    let denom = matrix[(c, c)];
-                    for cc in c..=ncols {
-                        matrix[(c, cc)] = matrix[(c, cc)] / denom;
-                    }
-                }
-
-                // eliminate other rows
-                for r in 0..cur_rows {
-                    if r != c && matrix[(r, c)] != Rational32::ZERO {
-                        let sign = matrix[(r, c)];
-                        for cc in 0..=ncols {
-                            matrix[(r, cc)] = matrix[(r, cc)] - sign * matrix[(c, cc)] ;
-                        }
-                    }
-                }
-
-                reduced_rows += 1;
-
-            } else {
-                // no pivot in this column...
-                // insert a zero row if we have fewer rows than columns
+            if reduction.pivot_columns.binary_search(&c).is_err() {
                 matrix = matrix.insert_row(c, Rational32::ZERO);
-                reduced_rows += 1;
-                all_pivoted = false;
             }
         }
 

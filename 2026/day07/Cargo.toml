@@ -1,0 +1,13 @@
+[package]
+name = "day07"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+arrayvec = "0.7.9"
+gaussian-elimination = { path = "../../lib/gaussian-elimination" }
+itertools = "0.14.0"
+nalgebra = "0.33.2"
+neerajsi = { version = "0.1.0", path = "../../lib/neerajsi" }
+num-rational = "0.4.2"
+sscanf = "0.5.0"
